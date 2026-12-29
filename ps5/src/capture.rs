@@ -1,5 +1,5 @@
 use kyber_share::server::Outputs;
-use kyber_share::{HEIGHT, Picture, Push, Sound, VideoGate, WIDTH, log};
+use kyber_share::{HEIGHT, Picture, Ps5Timing, Push, Request, Sound, VideoGate, WIDTH, log};
 use kyproto::clock::now_micros;
 use std::ffi::{CStr, c_char, c_int};
 use std::ptr::NonNull;
@@ -19,6 +19,7 @@ struct AvcapConfig {
     fps: c_int,
     bitrate: c_int,
     have_audio: c_int,
+    hz120: c_int,
 }
 
 #[repr(C)]
@@ -27,6 +28,9 @@ struct AvcapFrame {
     len: usize,
     pts_us: u64,
     dts_us: u64,
+    since_vblank_us: i64,
+    capture_us: i64,
+    delay_us: i64,
     keyframe: c_int,
 }
 
@@ -76,14 +80,15 @@ impl Drop for Session {
     }
 }
 
-pub fn run(kbps: u32, stop: &AtomicBool, out: Outputs) -> Result<(), String> {
+pub fn run(request: &Request, stop: &AtomicBool, out: Outputs) -> Result<(), String> {
     let mut session = Session { audio: None };
     let config = AvcapConfig {
         width: WIDTH as c_int,
         height: HEIGHT as c_int,
         fps: 60,
-        bitrate: kbps as c_int,
+        bitrate: request.kbps as c_int,
         have_audio: 0,
+        hz120: request.hz120 as c_int,
     };
     unsafe { avcap_set_firmware(kernel_get_fw_version()) };
     for (name, code) in [("load", unsafe { avcap_load() }), ("init", unsafe { avcap_init() })] {
@@ -114,9 +119,15 @@ pub fn run(kbps: u32, stop: &AtomicBool, out: Outputs) -> Result<(), String> {
     let mut pcm = [0f32; PCM_FLOATS];
     let mut gate = VideoGate::default();
     let mut last_picture = Instant::now();
+    let mut last_poll = Instant::now();
     while !stop.load(Ordering::Relaxed) {
         let mut idle = true;
+        if out.key_wanted.swap(false, Ordering::Relaxed) {
+            unsafe { avcap_request_keyframe() };
+        }
         let mut info = AvcapFrame::default();
+        let poll = Instant::now();
+        let poll_gap = poll.duration_since(std::mem::replace(&mut last_poll, poll)).as_micros() as i32;
         match unsafe { avcap_read_video(buffer.as_mut_ptr(), buffer.len(), &mut info) } {
             0 if last_picture.elapsed() > NO_PICTURE_LIMIT => return Err("no picture for 3 s".into()),
             0 => {}
@@ -126,6 +137,14 @@ pub fn run(kbps: u32, stop: &AtomicBool, out: Outputs) -> Result<(), String> {
                 let picture = Picture {
                     read_us: now_micros().unwrap_or(0),
                     key: info.keyframe != 0,
+                    timing: Ps5Timing {
+                        pts_to_read: info.delay_us.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+                        since_vblank: info.since_vblank_us as i32,
+                        capture: info.capture_us as i32,
+                        poll_gap,
+                        read_call: poll.elapsed().as_micros() as i32,
+                        ..Default::default()
+                    },
                     data: buffer[..info.len].to_vec(),
                 };
                 match gate.push(&out.video, picture) {

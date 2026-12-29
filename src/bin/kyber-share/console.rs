@@ -1,11 +1,30 @@
 use crate::Shared;
 use kyber_share::Error;
 use std::io::{BufRead, BufReader, Write};
+use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
 use tokio::sync::oneshot;
+
+/// Nothing was sent: trying again costs the console nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Absent {
+    Console,
+    Loader,
+}
+
+impl std::fmt::Display for Absent {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Console => "console injoignable",
+            Self::Loader => "chargeur ELF absent",
+        })
+    }
+}
+
+impl std::error::Error for Absent {}
 
 pub struct Payload {
     pub hash: String,
@@ -17,7 +36,8 @@ pub struct Payload {
 /// Sends the payload to the ELF loader, which hands the connection over as its stdout.
 pub fn launch(loader: SocketAddr, elf: &[u8], shared: Arc<Shared>) -> Result<Payload, Error> {
     let mut stream = TcpStream::connect_timeout(&loader, Duration::from_secs(3))
-        .map_err(|e| format!("chargeur ELF injoignable ({loader}) : {e}"))?;
+        .map_err(|e| if e.kind() == ErrorKind::ConnectionRefused { Absent::Loader } else { Absent::Console })?;
+    shared.log("start: sending the payload");
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
     stream.write_all(elf)?;
 
@@ -29,6 +49,9 @@ pub fn launch(loader: SocketAddr, elf: &[u8], shared: Arc<Shared>) -> Result<Pay
             if let Some(keys) = line.strip_prefix("LISTEN ") {
                 let _ = line_tx.send(keys.to_owned());
             } else {
+                if line == "120HZ REFUSED" {
+                    shared.refuse_120hz();
+                }
                 shared.log(&format!("ps5: {line}"));
             }
         }

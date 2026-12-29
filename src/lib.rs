@@ -1,5 +1,8 @@
+pub mod clip;
+pub mod h264;
 pub mod jitter;
 pub mod server;
+pub mod settings;
 
 use std::io::Write;
 use tokio::sync::mpsc::{Sender, error::TrySendError};
@@ -17,6 +20,8 @@ pub const CODEC_PCM: u32 = u32::from_be_bytes(*b"s16l");
 pub const CLOCK_ID: u16 = 0;
 pub const VIDEO_ID: u16 = 2;
 pub const AUDIO_ID: u16 = 4;
+/// Any message on it asks for a key picture.
+pub const KEY_ID: u16 = 6;
 
 /// On the console stdout is the loader socket: println! would panic once it is closed.
 pub fn log(line: &str) {
@@ -27,7 +32,47 @@ pub fn log(line: &str) {
 pub struct Picture {
     pub read_us: i64,
     pub key: bool,
+    pub timing: Ps5Timing,
     pub data: Vec<u8>,
+}
+
+/// Durations measured on the console, in microseconds, sent in front of each picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ps5Timing {
+    /// Encoder timestamp to read. What the encoder stamps exactly is unknown.
+    pub pts_to_read: i32,
+    /// Since the previous look at the encoder: the picture may have been ready for that long.
+    pub poll_gap: i32,
+    pub read_call: i32,
+    /// From read to the start of the network send, copy included.
+    pub queue: i32,
+    /// Duration of the previous picture's network send.
+    pub previous_send: i32,
+    /// From the console's last vertical blank to read, or -1 if unknown.
+    pub since_vblank: i32,
+    /// Given by the console: from the start of the capture to the end of the encoding.
+    pub capture: i32,
+}
+
+impl Ps5Timing {
+    pub const SIZE: usize = 28;
+
+    pub fn to_bytes(self) -> [u8; Self::SIZE] {
+        let fields = [self.pts_to_read, self.poll_gap, self.read_call, self.queue, self.previous_send, self.since_vblank, self.capture];
+        let mut out = [0; Self::SIZE];
+        for (o, f) in out.chunks_exact_mut(4).zip(fields) {
+            o.copy_from_slice(&f.to_le_bytes());
+        }
+        out
+    }
+
+    /// Splits a received payload into its timing and the picture.
+    pub fn split(payload: &[u8]) -> Option<(Self, &[u8])> {
+        let (head, picture) = payload.split_at_checked(Self::SIZE)?;
+        let f = |i: usize| i32::from_le_bytes(head[i * 4..i * 4 + 4].try_into().unwrap());
+        let timing = Self { pts_to_read: f(0), poll_gap: f(1), read_call: f(2), queue: f(3), previous_send: f(4), since_vblank: f(5), capture: f(6) };
+        Some((timing, picture))
+    }
 }
 
 /// Interleaved 16-bit stereo.
@@ -39,17 +84,25 @@ pub struct Sound {
 pub struct Request {
     pub secret: String,
     pub kbps: u32,
+    /// Asks the console for a 120 Hz video output, which halves the capture time.
+    pub hz120: bool,
 }
 
 impl Request {
     pub fn to_token(&self) -> String {
-        format!("{},{}", self.secret, self.kbps)
+        format!("{},{},{}", self.secret, self.kbps, if self.hz120 { 120 } else { 60 })
     }
 
     pub fn parse(token: &str) -> Option<Self> {
-        let (secret, kbps) = token.split_once(',')?;
-        let kbps = kbps.parse().ok().filter(|k| (1_000..=50_000).contains(k))?;
-        Some(Self { secret: secret.to_owned(), kbps })
+        let mut fields = token.split(',');
+        let (secret, kbps, hz) = (fields.next()?, fields.next()?, fields.next()?);
+        let hz120 = match hz {
+            "60" => false,
+            "120" => true,
+            _ => return None,
+        };
+        let kbps = kbps.parse().ok().filter(|k| settings::KBPS.contains(k))?;
+        Some(Self { secret: secret.to_owned(), kbps, hz120 })
     }
 }
 
@@ -103,16 +156,24 @@ mod tests {
     use super::*;
 
     fn picture(key: bool) -> Picture {
-        Picture { read_us: 0, key, data: vec![] }
+        Picture { read_us: 0, key, timing: Ps5Timing::default(), data: vec![] }
     }
 
     #[test]
     fn request_roundtrip_and_limits() {
-        let r = Request::parse(&Request { secret: "ab12".into(), kbps: 20_000 }.to_token()).unwrap();
-        assert_eq!((r.secret.as_str(), r.kbps), ("ab12", 20_000));
-        for bad in ["", "ab12", "ab12,", "ab12,10", "ab12,99999", "ab12,-1"] {
+        let r = Request::parse(&Request { secret: "ab12".into(), kbps: 20_000, hz120: true }.to_token()).unwrap();
+        assert_eq!((r.secret.as_str(), r.kbps, r.hz120), ("ab12", 20_000, true));
+        for bad in ["", "ab12", "ab12,", "ab12,20000", "ab12,10,60", "ab12,100001,60", "ab12,-1,60", "ab12,20000,90"] {
             assert!(Request::parse(bad).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn timing_travels_with_the_picture() {
+        let t = Ps5Timing { pts_to_read: -16_800, poll_gap: 1, read_call: 2, queue: 3, previous_send: i32::MAX, since_vblank: -1, capture: 17_400 };
+        let payload = [&t.to_bytes()[..], b"nal"].concat();
+        assert_eq!(Ps5Timing::split(&payload), Some((t, &b"nal"[..])));
+        assert_eq!(Ps5Timing::split(&payload[..27]), None);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 /* Copyright (C) 2026 heydemoura
  *
- * Capture backend built on libSceAvcap2 — the console's "AV capture" service
+ * Capture backend built on libSceAvcap2 â€” the console's "AV capture" service
  * that the system's own Share / broadcast code uses. It taps the composited
  * HDMI scan-out and returns it already encoded as an H.264 (AVC) Annex-B
  * access unit per call. See docs/AVCAP2.md for the tested firmware and ABI.
@@ -21,12 +21,16 @@ typedef struct {
   int      fps;
   int      bitrate;      /* requested video bitrate, kilobits per second */
   int      have_audio;
+  int      hz120;        /* ask for a 120 Hz video output before capturing */
 } avcap_config;
 
 typedef struct {
   size_t   len;          /* encoded bytes in the caller buffer */
   uint64_t pts_us;       /* presentation timestamp, microseconds */
   uint64_t dts_us;
+  int64_t  since_vblank_us; /* -1 if unknown */
+  int64_t  capture_us;   /* start of the capture to end of the encoding */
+  int64_t  delay_us;     /* encoder timestamp to read */
   int      keyframe;     /* 1 if this access unit is an IDR */
 } avcap_frame;
 

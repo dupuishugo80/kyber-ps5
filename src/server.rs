@@ -1,7 +1,8 @@
-use crate::{CODEC_H264, CODEC_PCM, Error, PORT, Picture, Request, Sound, log};
+use crate::{CODEC_H264, CODEC_PCM, Error, PORT, Picture, Ps5Timing, Request, Sound, log};
 use kymux_types::{AVPacket, CodecPacket, CodecPacketHeader, MediaPacket, MediaPacketHeader};
 use kynet::Server;
 use kynet::common::CommonServerOptions;
+use kyproto::clock::now_micros;
 use kyproto::{AudioProtocol, VideoProtocol};
 use ring::rand::SecureRandom;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -16,11 +17,13 @@ const FIRST_CLIENT: Duration = Duration::from_secs(30);
 pub struct Outputs {
     pub video: mpsc::Sender<Picture>,
     pub audio: mpsc::Sender<Sound>,
+    /// The viewer wants a key picture. The capture clears it.
+    pub key_wanted: Arc<AtomicBool>,
 }
 
 /// Blocks until the capture ends. Must stop when `stop` is set or the channels close,
 /// and release the encoder before returning.
-pub type CaptureFn = fn(u32, &AtomicBool, Outputs) -> Result<(), String>;
+pub type CaptureFn = fn(&Request, &AtomicBool, Outputs) -> Result<(), String>;
 
 struct StopOnDrop(Arc<AtomicBool>);
 
@@ -53,9 +56,9 @@ pub async fn run(capture: CaptureFn) -> Result<(), Error> {
     log(&format!("LISTEN {hash} {secret}"));
 
     let result = match timeout(FIRST_CLIENT, accept(&server, &secret)).await {
-        Ok(Some((conn, kbps))) => {
-            log(&format!("viewer connected, {kbps} kbps"));
-            serve(conn, kbps, capture).await
+        Ok(Some((conn, request))) => {
+            log(&format!("viewer connected, {} Mbps, 120 Hz asked: {}", request.kbps / 1000, request.hz120));
+            serve(conn, request, capture).await
         }
         _ => Err("no viewer".into()),
     };
@@ -64,13 +67,13 @@ pub async fn run(capture: CaptureFn) -> Result<(), Error> {
     result
 }
 
-async fn accept(server: &impl Server, secret: &str) -> Option<(kyproto::Connection, u32)> {
+async fn accept(server: &impl Server, secret: &str) -> Option<(kyproto::Connection, Request)> {
     loop {
         let incoming = server.accept().await?;
         let attempt = async {
             let pending = kyproto::Connection::accept_with_auth(incoming.await?).await?;
             match Request::parse(pending.get_auth().token()) {
-                Some(r) if r.secret == secret => Ok((pending.accept_authentication().await?, r.kbps)),
+                Some(r) if r.secret == secret => Ok((pending.accept_authentication().await?, r)),
                 _ => {
                     pending.reject_authentication();
                     Err(Error::from("wrong token"))
@@ -85,10 +88,20 @@ async fn accept(server: &impl Server, secret: &str) -> Option<(kyproto::Connecti
     }
 }
 
-async fn serve(conn: kyproto::Connection, kbps: u32, capture: CaptureFn) -> Result<(), Error> {
+async fn serve(conn: kyproto::Connection, request: Request, capture: CaptureFn) -> Result<(), Error> {
     let (_, clock) = conn.register_clock_sync_endpoint().await?;
     let (_, video) = conn.register_video_endpoint(VideoProtocol::Reliable).await?;
     let (_, audio) = conn.register_audio_endpoint(AudioProtocol::Reliable).await?;
+    let (_, keys) = conn.register_data_endpoint().await?;
+    let key_wanted = Arc::new(AtomicBool::new(false));
+    let wanted = key_wanted.clone();
+    tokio::spawn(async move {
+        if let Ok((_send, mut keys)) = keys.ready().await {
+            while let Ok(Some(_)) = keys.recv().await {
+                wanted.store(true, Ordering::Relaxed);
+            }
+        }
+    });
     tokio::spawn(async move {
         if let Ok(mut clock) = clock.ready().await {
             let _ = clock.serve().await;
@@ -103,12 +116,17 @@ async fn serve(conn: kyproto::Connection, kbps: u32, capture: CaptureFn) -> Resu
     let flag = stop.0.clone();
     let (video_tx, mut video_rx) = mpsc::channel::<Picture>(4);
     let (audio_tx, mut audio_rx) = mpsc::channel::<Sound>(8);
-    let outputs = Outputs { video: video_tx, audio: audio_tx };
-    let worker = tokio::task::spawn_blocking(move || capture(kbps, &flag, outputs));
+    let outputs = Outputs { video: video_tx, audio: audio_tx, key_wanted };
+    let worker = tokio::task::spawn_blocking(move || capture(&request, &flag, outputs));
 
     let send_video = async {
+        let mut previous_send = 0;
         while let Some(p) = video_rx.recv().await {
-            video.send(media(p.data, p.read_us, p.key)).await?;
+            let start = now_micros()?;
+            let timing = Ps5Timing { queue: (start - p.read_us) as i32, previous_send, ..p.timing };
+            let payload = [&timing.to_bytes()[..], &p.data].concat();
+            video.send(media(payload, p.read_us, p.key)).await?;
+            previous_send = (now_micros()? - start) as i32;
         }
         Ok::<_, Error>(())
     };

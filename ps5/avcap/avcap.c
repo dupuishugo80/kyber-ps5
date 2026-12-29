@@ -227,7 +227,9 @@ static void video_params(uint8_t p[AVCAP_PARAM_MAX], const avcap_config *cfg, in
   uint32_t frame_bits = (uint32_t)((uint64_t)bps*1001u/((unsigned)cfg->fps*1000u));
   set32(p, 0xd0, frame_bits); set32(p, 0xd4, 35);
   set32(p, 0xd8, 0x33);
-  set32(p, 0x108, 1); set32(p, 0x10c, frame_bits/8); set32(p, 0x128, 1); set32(p, 0x12c, 25);
+  /* A picture above this budget makes the encoder skip the next ones: with one
+   * picture's share of the bitrate, every key picture lost its successor. */
+  set32(p, 0x108, 1); set32(p, 0x10c, 0x100000); set32(p, 0x128, 1); set32(p, 0x12c, 25);
   /* Firmware 13.60 uses the expanded image descriptor and explicit geometry. */
   set32(p, AVCAP_WIDTH_OFF, (uint32_t)cfg->width);
   set32(p, AVCAP_HEIGHT_OFF, (uint32_t)cfg->height);
@@ -240,6 +242,54 @@ static void video_params(uint8_t p[AVCAP_PARAM_MAX], const avcap_config *cfg, in
   set32(p, AVCAP_MASK_OFF+0xc, 1); p[AVCAP_MASK_OFF+0x10] = 1;
   set32(p, AVCAP_MASK_OFF+0x14, 0x10); p[AVCAP_MASK_OFF+0x1c] = 1;
   set32(p, AVCAP_MASK_OFF+0x20, 110);
+}
+
+/* Gives the date of the last vertical blank. Nothing is ever displayed through it. */
+static int g_display = -1;
+static int (*p_VblankStatus)(int, void *);
+#define OUTPUT_120HZ 15
+static int display_open_120hz(void) {
+  void *lib = dlopen("libSceVideoOut.sprx", RTLD_NOW | RTLD_GLOBAL);
+  int (*open)(int, int, int, const void *) = lib ? dlsym(lib, "sceVideoOutOpen") : NULL;
+  p_VblankStatus = lib ? dlsym(lib, "sceVideoOutGetVblankStatus") : NULL;
+  if (!open || !p_VblankStatus) { LOG("avcap: no VideoOut"); return -1; }
+  LOG("avcap: opening VideoOut");
+  g_display = open(0xff, 0, 0, NULL);
+  LOG("avcap: VideoOutOpen -> 0x%x", g_display);
+  int (*supported)(int, int, void *, void *, int) = dlsym(lib, "sceVideoOutIsOutputSupported");
+  int (*configure)(int, int, void *, void *, int) = dlsym(lib, "sceVideoOutConfigureOutput");
+  /* Busy (0x80290009) when a game already owns the output. */
+  if (g_display < 0 || !supported || !configure) return -1;
+  LOG("avcap: 120 Hz output supported by the screen -> 0x%x", supported(g_display, OUTPUT_120HZ, NULL, NULL, 0));
+  LOG("avcap: asking for a 120 Hz output");
+  int r = configure(g_display, OUTPUT_120HZ, NULL, NULL, 0);
+  LOG("avcap: 120 Hz output -> 0x%x", r);
+  /* A mode change during the capture breaks it: let the output settle first. */
+  if (r >= 0) usleep(3000000);
+  return r;
+}
+static void display_close(void) {
+  if (g_display < 0) return;
+  void *lib = dlopen("libSceVideoOut.sprx", RTLD_NOW | RTLD_GLOBAL);
+  int (*close)(int) = lib ? dlsym(lib, "sceVideoOutClose") : NULL;
+  if (close) LOG("avcap: VideoOutClose -> 0x%x", close(g_display));
+  g_display = -1;
+}
+static int64_t since_vblank(void) {
+  uint64_t status[8] = {0}; /* count, process time, tsc, reserved */
+  if (g_display < 0 || p_VblankStatus(g_display, status) < 0 || !status[2]) return -1;
+  uint64_t now = p_ReadTsc();
+  return now < status[2] ? -1 : (int64_t)((__uint128_t)(now - status[2]) * 1000000u / g_tsc_frequency);
+}
+/* The output rate decides how long the capture lasts, so it belongs in the log. */
+static void log_output_rate(void) {
+  static uint64_t first[8];
+  static unsigned pictures;
+  uint64_t now[8] = {0};
+  if (g_display < 0 || pictures > 120 || p_VblankStatus(g_display, now) < 0) return;
+  if (!pictures) memcpy(first, now, sizeof(first));
+  if (pictures++ == 120 && now[2] > first[2])
+    LOG("avcap: video output at %.2f Hz", (double)(now[0] - first[0]) * (double)g_tsc_frequency / (double)(now[2] - first[2]));
 }
 
 int avcap_open(const avcap_config *cfg) {
@@ -255,6 +305,9 @@ int avcap_open(const avcap_config *cfg) {
     if (cfg->width == resolutions[i].w && cfg->height == resolutions[i].h)
       resolution = resolutions[i].code;
   if (!resolution) return g_err = AVCAP_INVALID;
+  /* Stay away from the video output otherwise: it belongs to the running game. */
+  static int asked;
+  if (cfg->hz120 && !asked++ && display_open_120hz() < 0) LOG("120HZ REFUSED");
   int mode = -1;
   int r = p_GetVideoOutMode(&mode);
   LOG("avcap: GetVideoOutMode -> 0x%x mode=0x%x", r, mode);
@@ -327,6 +380,12 @@ int avcap_read_video(uint8_t *buf, size_t size, avcap_frame *fr) {
   if ((size_t)r > size) return g_err = AVCAP_INVALID;
   uint64_t pts, dts;
   memcpy(&pts, info+8, 8); memcpy(&dts, info+0x10, 8);
+  fr->since_vblank_us = since_vblank();
+  uint32_t capture_us; memcpy(&capture_us, info+0x50, 4);
+  fr->capture_us = capture_us;
+  log_output_rate();
+  uint64_t now_ticks = (uint64_t)((__uint128_t)p_ReadTsc() * 240000u / g_tsc_frequency);
+  fr->delay_us = (int64_t)(now_ticks - pts) / 240 * 1000 + (int64_t)(now_ticks - pts) % 240 * 1000 / 240;
   /* Some encoder modes retain a media counter while their device is idle.
    * Anchor the first presentation timestamp to current TSC for every session,
    * then preserve native cadence and PTS/DTS spacing. This prevents a resolution
@@ -374,6 +433,7 @@ void avcap_close(void) {
 }
 void avcap_terminate(void) {
   avcap_close();
+  display_close();
   if (g_ra_registered & 1) p_RaClear(VIDEO_RESOURCE);
   if (g_ra_registered & 2) p_RaClear(VIDEO_RESOURCE_4K);
   g_ra_registered = 0;
