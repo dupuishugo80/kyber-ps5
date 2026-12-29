@@ -1,0 +1,16 @@
+[build]
+target = "x86_64-sie-ps5-std.json"
+[target.x86_64-sie-ps5-std]
+linker = "clang.exe"
+rustflags = ["-Zunstable-options", "--cfg", "mio_unsupported_force_waker_pipe",
+  "-Clink-arg=-target", "-Clink-arg=x86_64-sie-ps5",
+  "-Clink-arg=-isysroot", "-Clink-arg=E:/src/ps5/gtamodding/sdk1440",
+  "-Clink-arg=-LE:/src/ps5/gtamodding/sdk1440/target/lib",
+  "-Clink-arg=E:/src/ps5/gtamodding/sdk1440/target/lib/crt1.o"]
+[unstable]
+build-std = ["std", "panic_abort"]
+json-target-spec = true
+[env]
+CC_x86_64-sie-ps5-std = "clang.exe"
+AR_x86_64-sie-ps5-std = "llvm-ar.exe"
+CFLAGS_x86_64-sie-ps5-std = "-target x86_64-sie-ps5 -isysroot E:/src/ps5/gtamodding/sdk1440 -isystem E:/src/ps5/gtamodding/sdk1440/target/include -fno-stack-protector -fno-plt -femulated-tls -fvisibility-nodllstorageclass=default"

@@ -1,0 +1,23 @@
+[workspace]
+exclude = ["ps5-std-rt"]
+
+[package]
+name = "kyber-share-ps5"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+kyber-share = { path = ".." }
+kyproto = { git = "https://gitlab.com/kyber/core/kymux.git", rev = "5791572acdc74c4f06a636df34946cb67daae495" }
+ps5-std-rt = { path = "ps5-std-rt" }
+tokio = { version = "1.47", features = ["macros", "rt-multi-thread", "sync"] }
+
+[build-dependencies]
+cc = "1"
+
+[profile.release]
+panic = "abort"
+lto = "fat"
+codegen-units = 1
+strip = true
