@@ -58,7 +58,9 @@ sortie HDMI (17 ms à 60 Hz), quel que soit le débit. L'option 120 Hz demande �
 console une sortie à 120 Hz, qui réduit ce temps de moitié, si l'écran la propose. À utiliser dans les menus : la
 décocher avant de lancer un jeu, car GTA VI a planté au démarrage avec cette demande active. Après une coupure de la
 capture, la demande n'est jamais refaite toute seule. La console peut refuser, par exemple si un jeu est ouvert : le titre
-l'indique et l'option se décoche. Un jeu qui gère lui-même le 120 Hz n'en a pas besoin.
+l'indique et l'option se décoche. Le payload rend la sortie vidéo juste après la demande : tant qu'il la garde, aucun jeu ni
+aucune app ne peut l'ouvrir (écran noir). Essayé en 14.40 : la console revient
+alors à 60 Hz et l'option se décoche. Le 120 Hz est donc sans effet pour l'instant. Un jeu qui gère lui-même le 120 Hz n'en a pas besoin.
 
 Chaque session a un certificat et un secret nouveaux : un autre appareil du réseau ne peut pas s'y connecter.
 

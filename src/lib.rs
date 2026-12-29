@@ -48,17 +48,15 @@ pub struct Ps5Timing {
     pub queue: i32,
     /// Duration of the previous picture's network send.
     pub previous_send: i32,
-    /// From the console's last vertical blank to read, or -1 if unknown.
-    pub since_vblank: i32,
     /// Given by the console: from the start of the capture to the end of the encoding.
     pub capture: i32,
 }
 
 impl Ps5Timing {
-    pub const SIZE: usize = 28;
+    pub const SIZE: usize = 24;
 
     pub fn to_bytes(self) -> [u8; Self::SIZE] {
-        let fields = [self.pts_to_read, self.poll_gap, self.read_call, self.queue, self.previous_send, self.since_vblank, self.capture];
+        let fields = [self.pts_to_read, self.poll_gap, self.read_call, self.queue, self.previous_send, self.capture];
         let mut out = [0; Self::SIZE];
         for (o, f) in out.chunks_exact_mut(4).zip(fields) {
             o.copy_from_slice(&f.to_le_bytes());
@@ -70,7 +68,7 @@ impl Ps5Timing {
     pub fn split(payload: &[u8]) -> Option<(Self, &[u8])> {
         let (head, picture) = payload.split_at_checked(Self::SIZE)?;
         let f = |i: usize| i32::from_le_bytes(head[i * 4..i * 4 + 4].try_into().unwrap());
-        let timing = Self { pts_to_read: f(0), poll_gap: f(1), read_call: f(2), queue: f(3), previous_send: f(4), since_vblank: f(5), capture: f(6) };
+        let timing = Self { pts_to_read: f(0), poll_gap: f(1), read_call: f(2), queue: f(3), previous_send: f(4), capture: f(5) };
         Some((timing, picture))
     }
 }
@@ -170,10 +168,10 @@ mod tests {
 
     #[test]
     fn timing_travels_with_the_picture() {
-        let t = Ps5Timing { pts_to_read: -16_800, poll_gap: 1, read_call: 2, queue: 3, previous_send: i32::MAX, since_vblank: -1, capture: 17_400 };
+        let t = Ps5Timing { pts_to_read: -16_800, poll_gap: 1, read_call: 2, queue: 3, previous_send: i32::MAX, capture: 17_400 };
         let payload = [&t.to_bytes()[..], b"nal"].concat();
         assert_eq!(Ps5Timing::split(&payload), Some((t, &b"nal"[..])));
-        assert_eq!(Ps5Timing::split(&payload[..27]), None);
+        assert_eq!(Ps5Timing::split(&payload[..Ps5Timing::SIZE - 1]), None);
     }
 
     #[test]

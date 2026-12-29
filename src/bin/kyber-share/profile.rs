@@ -141,7 +141,6 @@ fn between(from: i64, to: i64) -> Option<i64> {
 const STEPS: &[Step] = &[
     ("ps5 encoder pts to read", |t| Some(t.ps5.pts_to_read as i64)),
     ("ps5 capture and encode", |t| Some(t.ps5.capture as i64)),
-    ("ps5 vblank to read", |t| (t.ps5.since_vblank >= 0).then_some(t.ps5.since_vblank as i64)),
     ("ps5 poll gap", |t| Some(t.ps5.poll_gap as i64)),
     ("ps5 read call", |t| Some(t.ps5.read_call as i64)),
     ("ps5 read to send", |t| Some(t.ps5.queue as i64)),

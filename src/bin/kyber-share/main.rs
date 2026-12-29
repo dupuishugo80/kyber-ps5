@@ -143,7 +143,7 @@ impl Shared {
         if self.hz120.load(Ordering::Relaxed) {
             " - 120 Hz"
         } else if self.hz120_refused.load(Ordering::Relaxed) {
-            " - 120 Hz refuse (jeu ouvert ou ecran)"
+            " - 120 Hz refuse par la console"
         } else {
             ""
         }

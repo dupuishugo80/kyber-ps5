@@ -28,7 +28,6 @@ typedef struct {
   size_t   len;          /* encoded bytes in the caller buffer */
   uint64_t pts_us;       /* presentation timestamp, microseconds */
   uint64_t dts_us;
-  int64_t  since_vblank_us; /* -1 if unknown */
   int64_t  capture_us;   /* start of the capture to end of the encoding */
   int64_t  delay_us;     /* encoder timestamp to read */
   int      keyframe;     /* 1 if this access unit is an IDR */

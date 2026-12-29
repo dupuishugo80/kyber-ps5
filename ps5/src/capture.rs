@@ -28,7 +28,6 @@ struct AvcapFrame {
     len: usize,
     pts_us: u64,
     dts_us: u64,
-    since_vblank_us: i64,
     capture_us: i64,
     delay_us: i64,
     keyframe: c_int,
@@ -139,7 +138,6 @@ pub fn run(request: &Request, stop: &AtomicBool, out: Outputs) -> Result<(), Str
                     key: info.keyframe != 0,
                     timing: Ps5Timing {
                         pts_to_read: info.delay_us.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-                        since_vblank: info.since_vblank_us as i32,
                         capture: info.capture_us as i32,
                         poll_gap,
                         read_call: poll.elapsed().as_micros() as i32,
