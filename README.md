@@ -12,10 +12,9 @@ Il n'y a pas de raccourci clavier. Tout est dans la barre de menu de la fenêtre
 disponible en plein écran (un double-clic y fait entrer et en sort).
 
 - Paramètres : adresse IP, port du chargeur, débit, volume, réserve de son, dernières secondes gardées, dossier des vidéos, synchronisation verticale, démarrage en plein
-  écran, mesures détaillées, sortie à 120 Hz. Ils s'appliquent tout de suite. Seuls l'adresse, le port, le débit et le
-  120 Hz relancent la capture.
+  écran, mesures détaillées. Ils s'appliquent tout de suite. Seuls l'adresse, le port et le débit relancent la capture.
 - Ils sont enregistrés dans `kyber-share.ini`, à côté de l'exe, avec la position de la fenêtre. Supprimer ce fichier
-  remet les valeurs par défaut. Le 120 Hz n'est jamais enregistré.
+  remet les valeurs par défaut.
 - Réserve de son : plus basse, moins de délai ; plus haute, moins de coupures. Elle augmente seule après une coupure.
 - Titre de la fenêtre : images par seconde et délais. Journal : `kyber-share.log`, à côté de l'exe.
 
@@ -54,13 +53,9 @@ Chaque étape de chaque image est chronométrée. Le journal en donne un résum�
 `kyber-share-profile.csv` le détail, en microsecondes. Il est recréé à chaque lancement et couvre environ 55 minutes.
 Sur l'écran, `composed` veut dire que Windows recompose l'image (plus lent), `direct` qu'elle s'affiche sans passer par lui.
 La PS5 capture l'image pendant son envoi vers l'écran : `ps5 capture and encode` dure donc environ une image de la
-sortie HDMI (17 ms à 60 Hz), quel que soit le débit. L'option 120 Hz demande à la
-console une sortie à 120 Hz, qui réduit ce temps de moitié, si l'écran la propose. À utiliser dans les menus : la
-décocher avant de lancer un jeu, car GTA VI a planté au démarrage avec cette demande active. Après une coupure de la
-capture, la demande n'est jamais refaite toute seule. La console peut refuser, par exemple si un jeu est ouvert : le titre
-l'indique et l'option se décoche. Le payload rend la sortie vidéo juste après la demande : tant qu'il la garde, aucun jeu ni
-aucune app ne peut l'ouvrir (écran noir). Essayé en 14.40 : la console revient
-alors à 60 Hz et l'option se décoche. Le 120 Hz est donc sans effet pour l'instant. Un jeu qui gère lui-même le 120 Hz n'en a pas besoin.
+sortie HDMI (17 ms à 60 Hz), quel que soit le débit. Une sortie à 120 Hz
+réduit ce temps de moitié, mais il faut garder la sortie vidéo ouverte pour l'imposer, et plus aucun jeu ni aucune app ne peut
+alors l'ouvrir (écran noir) : le payload n'y touche donc jamais.
 
 Chaque session a un certificat et un secret nouveaux : un autre appareil du réseau ne peut pas s'y connecter.
 

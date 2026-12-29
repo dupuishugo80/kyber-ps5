@@ -57,7 +57,7 @@ pub async fn run(capture: CaptureFn) -> Result<(), Error> {
 
     let result = match timeout(FIRST_CLIENT, accept(&server, &secret)).await {
         Ok(Some((conn, request))) => {
-            log(&format!("viewer connected, {} Mbps, 120 Hz asked: {}", request.kbps / 1000, request.hz120));
+            log(&format!("viewer connected, {} Mbps", request.kbps / 1000));
             serve(conn, request, capture).await
         }
         _ => Err("no viewer".into()),

@@ -82,25 +82,17 @@ pub struct Sound {
 pub struct Request {
     pub secret: String,
     pub kbps: u32,
-    /// Asks the console for a 120 Hz video output, which halves the capture time.
-    pub hz120: bool,
 }
 
 impl Request {
     pub fn to_token(&self) -> String {
-        format!("{},{},{}", self.secret, self.kbps, if self.hz120 { 120 } else { 60 })
+        format!("{},{}", self.secret, self.kbps)
     }
 
     pub fn parse(token: &str) -> Option<Self> {
-        let mut fields = token.split(',');
-        let (secret, kbps, hz) = (fields.next()?, fields.next()?, fields.next()?);
-        let hz120 = match hz {
-            "60" => false,
-            "120" => true,
-            _ => return None,
-        };
+        let (secret, kbps) = token.split_once(',')?;
         let kbps = kbps.parse().ok().filter(|k| settings::KBPS.contains(k))?;
-        Some(Self { secret: secret.to_owned(), kbps, hz120 })
+        Some(Self { secret: secret.to_owned(), kbps })
     }
 }
 
@@ -159,9 +151,9 @@ mod tests {
 
     #[test]
     fn request_roundtrip_and_limits() {
-        let r = Request::parse(&Request { secret: "ab12".into(), kbps: 20_000, hz120: true }.to_token()).unwrap();
-        assert_eq!((r.secret.as_str(), r.kbps, r.hz120), ("ab12", 20_000, true));
-        for bad in ["", "ab12", "ab12,", "ab12,20000", "ab12,10,60", "ab12,100001,60", "ab12,-1,60", "ab12,20000,90"] {
+        let r = Request::parse(&Request { secret: "ab12".into(), kbps: 20_000 }.to_token()).unwrap();
+        assert_eq!((r.secret.as_str(), r.kbps), ("ab12", 20_000));
+        for bad in ["", "ab12", "ab12,", "ab12,10", "ab12,100001", "ab12,-1", "ab12,20000,60"] {
             assert!(Request::parse(bad).is_none(), "{bad}");
         }
     }

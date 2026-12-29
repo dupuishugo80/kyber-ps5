@@ -40,17 +40,12 @@ pub fn run(elf: Vec<u8>, video: Sender<VideoMsg>, sound: Sink, shared: Arc<Share
             let launch = Launch {
                 elf: elf.clone(),
                 epoch: shared.epoch.load(Ordering::Relaxed),
-                hz120: shared.hz120.load(Ordering::Relaxed),
                 settings: shared.settings(),
             };
             let epoch = launch.epoch;
             let result = session(launch, &video, &sound, &shared, &mut pictures).await;
             sound.clear();
-            // A game that starts sets its own output: asking again would fight with it.
             let changed = shared.epoch.load(Ordering::Relaxed) != epoch;
-            if !changed {
-                shared.hz120.store(false, Ordering::Relaxed);
-            }
             if shared.quit.load(Ordering::Relaxed) {
                 break;
             }
@@ -120,7 +115,6 @@ fn absence(absent: Absent, settings: &Settings) -> Trouble {
 struct Launch {
     elf: Vec<u8>,
     epoch: u64,
-    hz120: bool,
     settings: Settings,
 }
 
@@ -137,7 +131,7 @@ async fn changed_or_quit(shared: &Shared, epoch: u64) {
 }
 
 async fn session(
-    Launch { elf, epoch, hz120, settings }: Launch, video: &Sender<VideoMsg>, sound: &Sink, shared: &Arc<Shared>, pictures: &mut u64,
+    Launch { elf, epoch, settings }: Launch, video: &Sender<VideoMsg>, sound: &Sink, shared: &Arc<Shared>, pictures: &mut u64,
 ) -> Result<(), Error> {
     let (loader, s) = (SocketAddr::new(settings.ip, settings.loader_port), shared.clone());
     let launch = tokio::task::spawn_blocking(move || console::launch(loader, &elf, s));
@@ -155,7 +149,7 @@ async fn session(
             certificate_hash: Some(payload.hash),
         };
         let addr = SocketAddr::new(settings.ip, PORT);
-        let token = Request { secret: payload.secret, kbps: settings.kbps, hz120 }.to_token();
+        let token = Request { secret: payload.secret, kbps: settings.kbps }.to_token();
         let conn = timeout(Duration::from_secs(5), async {
             let conn = kynet::Connection::quinn_connect(addr, "kyber-share", None, &quic).await?;
             Ok::<_, Error>(kyproto::Connection::connect_with_auth(conn, &ClientAuth::new(&token)?).await?)

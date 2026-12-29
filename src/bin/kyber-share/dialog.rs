@@ -1,6 +1,5 @@
 use crate::Shared;
 use kyber_share::settings::*;
-use std::sync::atomic::Ordering;
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -17,7 +16,6 @@ const SOUND_MARGIN: i32 = 105;
 const VSYNC: i32 = 111;
 const FULLSCREEN: i32 = 112;
 const MEASURES: i32 = 113;
-const HZ120: i32 = 114;
 const REPLAY_SECONDS: i32 = 107;
 const FOLDER: i32 = 108;
 const DEFAULTS: i32 = 120;
@@ -29,11 +27,10 @@ const FIELDS: [(i32, &str); 5] = [
     (SOUND_MARGIN, "Réserve de son (5 à 80 ms)"),
     (REPLAY_SECONDS, "Dernières secondes gardées (0 à 120)"),
 ];
-const CHOICES: [(i32, &str); 4] = [
+const CHOICES: [(i32, &str); 3] = [
     (VSYNC, "Synchronisation verticale (sans déchirure, plus de délai)"),
     (FULLSCREEN, "Démarrer en plein écran"),
     (MEASURES, "Enregistrer les mesures détaillées (fichier CSV)"),
-    (HZ120, "Sortie PS5 à 120 Hz : menus seulement, non enregistré"),
 ];
 
 /// A dialog template in memory: the layout documented for DLGTEMPLATE and DLGITEMTEMPLATE.
@@ -88,7 +85,7 @@ const EDIT: u16 = 0x81;
 const STATIC: u16 = 0x82;
 
 pub fn open(owner: HWND, shared: &Shared) {
-    let mut t = Template::new("Paramètres de Kyber Share", (FIELDS.len() * 2 + CHOICES.len() + 8) as u16, 240, 224);
+    let mut t = Template::new("Paramètres de Kyber Share", (FIELDS.len() * 2 + CHOICES.len() + 8) as u16, 240, 210);
     let mut y = 10;
     for (id, label) in FIELDS {
         t.item(STATIC, 0, -1, [10, y + 2, 135, 10], label);
@@ -129,13 +126,13 @@ unsafe fn show_bitrate(dialog: HWND) {
     }
 }
 
-unsafe fn fill(dialog: HWND, s: &Settings, hz120: bool) -> Result<()> {
+unsafe fn fill(dialog: HWND, s: &Settings) -> Result<()> {
     let texts = [
         (IP, s.ip.to_string()), (LOADER_PORT, s.loader_port.to_string()),
         (VOLUME_PERCENT, s.volume.to_string()), (SOUND_MARGIN, s.sound_margin_ms.to_string()),
         (REPLAY_SECONDS, s.replay_s.to_string()), (FOLDER, s.folder.clone()),
     ];
-    let checks = [(VSYNC, s.vsync), (FULLSCREEN, s.fullscreen), (MEASURES, s.measures), (HZ120, hz120)];
+    let checks = [(VSYNC, s.vsync), (FULLSCREEN, s.fullscreen), (MEASURES, s.measures)];
     unsafe {
         for (id, text) in texts {
             SetDlgItemTextW(dialog, id, &HSTRING::from(text))?;
@@ -179,12 +176,6 @@ unsafe fn read(dialog: HWND, current: &Settings) -> std::result::Result<Settings
     })
 }
 
-/// Asks before switching on: a game that was starting has crashed with it.
-pub fn confirm_120hz(owner: HWND) -> bool {
-    let text = w!("Passer la PS5 en 120 Hz ?\n\nSeulement si aucun jeu n'est ouvert : un jeu peut planter.\nL'image se coupe quelques secondes.");
-    unsafe { MessageBoxW(Some(owner), text, w!("Kyber Share"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES }
-}
-
 unsafe fn save(dialog: HWND, shared: &Shared) -> bool {
     unsafe {
         let settings = match read(dialog, &shared.settings()) {
@@ -198,11 +189,7 @@ unsafe fn save(dialog: HWND, shared: &Shared) -> bool {
                 return false;
             }
         };
-        let hz120 = IsDlgButtonChecked(dialog, HZ120) == BST_CHECKED.0;
-        if hz120 && !shared.hz120.load(Ordering::Relaxed) && !confirm_120hz(dialog) {
-            return false;
-        }
-        if let Err(e) = shared.apply(settings, hz120) {
+        if let Err(e) = shared.apply(settings) {
             let text = format!("Réglages appliqués, mais pas enregistrés :\n{e}");
             MessageBoxW(Some(dialog), &HSTRING::from(text), w!("Kyber Share"), MB_ICONWARNING);
         }
@@ -216,7 +203,7 @@ unsafe extern "system" fn procedure(dialog: HWND, msg: u32, wparam: WPARAM, lpar
             WM_INITDIALOG => {
                 SetWindowLongPtrW(dialog, GWLP_USERDATA, lparam.0);
                 let shared = &*(lparam.0 as *const Shared);
-                let _ = fill(dialog, &shared.settings(), shared.hz120.load(Ordering::Relaxed));
+                let _ = fill(dialog, &shared.settings());
                 1
             }
             WM_HSCROLL => {
@@ -227,7 +214,7 @@ unsafe extern "system" fn procedure(dialog: HWND, msg: u32, wparam: WPARAM, lpar
                 let Some(shared) = (GetWindowLongPtrW(dialog, GWLP_USERDATA) as *const Shared).as_ref() else { return 0 };
                 match (wparam.0 & 0xffff) as i32 {
                     DEFAULTS => {
-                        let _ = fill(dialog, &Settings::default(), false);
+                        let _ = fill(dialog, &Settings::default());
                     }
                     id if id == IDCANCEL.0 || (id == IDOK.0 && save(dialog, shared)) => {
                         let _ = EndDialog(dialog, 0);

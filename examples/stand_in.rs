@@ -13,13 +13,10 @@ async fn main() {
     }
 }
 
-fn replay(request: &Request, stop: &AtomicBool, out: Outputs) -> Result<(), String> {
+fn replay(_: &Request, stop: &AtomicBool, out: Outputs) -> Result<(), String> {
     let data = std::fs::read(std::env::var("KYBER_SHARE_H264").map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let fail_after = std::env::var("KYBER_SHARE_FAIL_AFTER").ok().and_then(|s| s.parse().ok()).unwrap_or(u64::MAX);
     let starts: Vec<usize> = (0..data.len() - 4).filter(|&i| data[i..i + 5] == [0, 0, 0, 1, 9]).collect();
-    if request.hz120 && std::env::var_os("KYBER_SHARE_REFUSE_120").is_some() {
-        log("120HZ REFUSED");
-    }
     let begin = Instant::now();
     let (mut gate, mut picture, mut block) = (VideoGate::default(), 0u64, 0u64);
     let is_key = |i: usize| data[starts[i]..starts.get(i + 1).copied().unwrap_or(data.len())].windows(4).any(|w| w[..3] == [0, 0, 1] && w[3] & 31 == 5);

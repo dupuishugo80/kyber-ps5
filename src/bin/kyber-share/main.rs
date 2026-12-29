@@ -27,7 +27,6 @@ use windows::core::{HSTRING, w};
 
 const SETTINGS: usize = 1;
 const FULLSCREEN: usize = 2;
-const HZ120: usize = 3;
 const QUIT: usize = 4;
 const RECORD: usize = 5;
 const REPLAY: usize = 6;
@@ -62,9 +61,6 @@ pub struct Shared {
     pub size: AtomicU64,
     settings: Mutex<Settings>,
     settings_path: PathBuf,
-    /// Not a saved setting: asked at the wrong time, it can crash a game.
-    pub hz120: AtomicBool,
-    hz120_refused: AtomicBool,
     /// Changes when the current session no longer matches the settings.
     pub epoch: AtomicU64,
     pub quit: AtomicBool,
@@ -133,35 +129,15 @@ impl Shared {
         format!("Kyber Share - {recording}{}", self.status.lock().unwrap())
     }
 
-    /// The session goes on at the usual rate.
-    pub fn refuse_120hz(&self) {
-        self.hz120.store(false, Ordering::Relaxed);
-        self.hz120_refused.store(true, Ordering::Relaxed);
-    }
-
-    pub fn hz120_state(&self) -> &'static str {
-        if self.hz120.load(Ordering::Relaxed) {
-            " - 120 Hz"
-        } else if self.hz120_refused.load(Ordering::Relaxed) {
-            " - 120 Hz refuse par la console"
-        } else {
-            ""
-        }
-    }
-
     pub fn settings(&self) -> Settings {
         self.settings.lock().unwrap().clone()
     }
 
     /// Applies at once, then saves. An error only means that the file was not written.
-    pub fn apply(&self, new: Settings, hz120: bool) -> std::io::Result<()> {
+    pub fn apply(&self, new: Settings) -> std::io::Result<()> {
         let text = new.to_text();
         let old = std::mem::replace(&mut *self.settings.lock().unwrap(), new.clone());
-        let toggled = self.hz120.swap(hz120, Ordering::Relaxed) != hz120;
-        if toggled {
-            self.hz120_refused.store(false, Ordering::Relaxed);
-        }
-        if toggled || new.needs_new_session(&old) {
+        if new.needs_new_session(&old) {
             self.epoch.fetch_add(1, Ordering::Relaxed);
         }
         std::fs::write(&self.settings_path, text)
@@ -191,8 +167,6 @@ fn main() {
         size: AtomicU64::new(0),
         settings: Mutex::new(settings.clone()),
         settings_path,
-        hz120: AtomicBool::new(false),
-        hz120_refused: AtomicBool::new(false),
         epoch: AtomicU64::new(0),
         quit: AtomicBool::new(false),
         recorder: OnceLock::new(),
@@ -330,7 +304,7 @@ unsafe fn save_position(hwnd: HWND, shared: &Shared) {
     let windowed = WINDOWED.lock().unwrap().as_ref().map(|w| w.placement);
     let r = windowed.unwrap_or_else(|| unsafe { placement(hwnd) }).rcNormalPosition;
     let settings = Settings { window: Some([r.left, r.top, r.right, r.bottom]), ..shared.settings() };
-    if let Err(e) = shared.apply(settings, shared.hz120.load(Ordering::Relaxed)) {
+    if let Err(e) = shared.apply(settings) {
         shared.log(&format!("settings: not saved: {e}"));
     }
 }
@@ -379,7 +353,6 @@ unsafe fn context_menu(hwnd: HWND, shared: &Shared) -> windows::core::Result<()>
         let menu = CreatePopupMenu()?;
         AppendMenuW(menu, MF_STRING, SETTINGS, w!("Paramètres..."))?;
         AppendMenuW(menu, check(is_fullscreen(hwnd)), FULLSCREEN, w!("Plein écran"))?;
-        AppendMenuW(menu, check(shared.hz120.load(Ordering::Relaxed)), HZ120, w!("Sortie PS5 à 120 Hz (menus seulement)"))?;
         AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
         append_captures(menu, shared.recording_since.load(Ordering::Relaxed) != 0, shared.settings().replay_s)?;
         // Full screen has no title: this is where the result can be read.
@@ -402,12 +375,6 @@ unsafe fn command(hwnd: HWND, shared: &Shared, id: usize) {
         match id {
             SETTINGS => dialog::open(hwnd, shared),
             FULLSCREEN => toggle_fullscreen(hwnd),
-            HZ120 => {
-                let wanted = !shared.hz120.load(Ordering::Relaxed);
-                if !wanted || dialog::confirm_120hz(hwnd) {
-                    let _ = shared.apply(shared.settings(), wanted);
-                }
-            }
             RECORD | REPLAY => {
                 let msg = if id == RECORD { recorder::Msg::Toggle } else { recorder::Msg::Replay };
                 if let Some(recorder) = shared.recorder.get() {

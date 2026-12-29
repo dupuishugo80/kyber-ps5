@@ -19,7 +19,6 @@ struct AvcapConfig {
     fps: c_int,
     bitrate: c_int,
     have_audio: c_int,
-    hz120: c_int,
 }
 
 #[repr(C)]
@@ -87,7 +86,6 @@ pub fn run(request: &Request, stop: &AtomicBool, out: Outputs) -> Result<(), Str
         fps: 60,
         bitrate: request.kbps as c_int,
         have_audio: 0,
-        hz120: request.hz120 as c_int,
     };
     unsafe { avcap_set_firmware(kernel_get_fw_version()) };
     for (name, code) in [("load", unsafe { avcap_load() }), ("init", unsafe { avcap_init() })] {

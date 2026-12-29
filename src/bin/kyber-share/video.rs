@@ -113,8 +113,8 @@ impl Stats {
         let fps = self.network.len() as f64 / elapsed.as_secs_f64();
         let vsync = if shared.settings().vsync { " - vsync" } else { "" };
         shared.status(&format!(
-            "{fps:.0} i/s - capture PS5 {:.1} ms - reseau {:.1} ms - traitement PC {:.1} ms{vsync}{}",
-            ms(&self.capture, 50), ms(&self.network, 50), ms(&self.local, 50), shared.hz120_state(),
+            "{fps:.0} i/s - capture PS5 {:.1} ms - reseau {:.1} ms - traitement PC {:.1} ms{vsync}",
+            ms(&self.capture, 50), ms(&self.network, 50), ms(&self.local, 50),
         ));
         if self.seconds % 10 == 1 || self.errors + self.withheld > 0 {
             shared.log(&format!(

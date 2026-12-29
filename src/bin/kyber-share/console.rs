@@ -49,9 +49,6 @@ pub fn launch(loader: SocketAddr, elf: &[u8], shared: Arc<Shared>) -> Result<Pay
             if let Some(keys) = line.strip_prefix("LISTEN ") {
                 let _ = line_tx.send(keys.to_owned());
             } else {
-                if line == "120HZ REFUSED" {
-                    shared.refuse_120hz();
-                }
                 shared.log(&format!("ps5: {line}"));
             }
         }

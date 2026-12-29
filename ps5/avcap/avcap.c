@@ -244,39 +244,6 @@ static void video_params(uint8_t p[AVCAP_PARAM_MAX], const avcap_config *cfg, in
   set32(p, AVCAP_MASK_OFF+0x20, 110);
 }
 
-#define OUTPUT_120HZ 15
-#define MODE_120HZ 0x40
-/* The output is released before returning: while it is held, no game or app can
- * open it, and those show a black screen or crash. */
-static int ask_120hz(void) {
-  void *lib = dlopen("libSceVideoOut.sprx", RTLD_NOW | RTLD_GLOBAL);
-  if (!lib) { LOG("avcap: no VideoOut"); return -1; }
-  int (*open)(int, int, int, const void *) = dlsym(lib, "sceVideoOutOpen");
-  int (*close)(int) = dlsym(lib, "sceVideoOutClose");
-  int (*configure)(int, int, void *, void *, int) = dlsym(lib, "sceVideoOutConfigureOutput");
-  if (!open || !close || !configure) { LOG("avcap: no VideoOut"); return -1; }
-  LOG("avcap: opening VideoOut");
-  int display = open(0xff, 0, 0, NULL);
-  LOG("avcap: VideoOutOpen -> 0x%x", display);
-  if (display < 0) return -1; /* 0x80290009: a game owns it. */
-  LOG("avcap: asking for a 120 Hz output");
-  int r = configure(display, OUTPUT_120HZ, NULL, NULL, 0);
-  LOG("avcap: 120 Hz output -> 0x%x", r);
-  int mode = -1;
-  /* A mode change during the capture breaks it: let the output settle first. */
-  if (r >= 0) {
-    usleep(3000000);
-    p_GetVideoOutMode(&mode);
-    LOG("avcap: mode before release 0x%x", mode);
-  }
-  LOG("avcap: VideoOutClose -> 0x%x", close(display));
-  if (r < 0) return -1;
-  usleep(1000000);
-  p_GetVideoOutMode(&mode);
-  LOG("avcap: mode after release 0x%x", mode);
-  return mode == MODE_120HZ ? 0 : -1;
-}
-
 int avcap_open(const avcap_config *cfg) {
   static const struct { int w,h; unsigned code; } resolutions[] = {
     {640,360,1},{960,540,2},{1280,720,3},{1920,1080,4},
@@ -290,9 +257,6 @@ int avcap_open(const avcap_config *cfg) {
     if (cfg->width == resolutions[i].w && cfg->height == resolutions[i].h)
       resolution = resolutions[i].code;
   if (!resolution) return g_err = AVCAP_INVALID;
-  /* Stay away from the video output otherwise: it belongs to the running game. */
-  static int asked;
-  if (cfg->hz120 && !asked++ && ask_120hz() < 0) LOG("120HZ REFUSED");
   int mode = -1;
   int r = p_GetVideoOutMode(&mode);
   LOG("avcap: GetVideoOutMode -> 0x%x mode=0x%x", r, mode);

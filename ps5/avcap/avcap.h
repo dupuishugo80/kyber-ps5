@@ -21,7 +21,6 @@ typedef struct {
   int      fps;
   int      bitrate;      /* requested video bitrate, kilobits per second */
   int      have_audio;
-  int      hz120;        /* ask for a 120 Hz video output before capturing */
 } avcap_config;
 
 typedef struct {
